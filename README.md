@@ -143,4 +143,4 @@ The built client files are output to `dist/`.
 
 ## License
 
-ISC
+[ISC](LICENSE)
