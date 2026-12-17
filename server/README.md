@@ -4,7 +4,7 @@ This directory contains the ZcashMetro API supervisor, worker, mempool engine, g
 
 ## Installing server
 
-Installing server requires a [supported version of Node and Rust](https://github.com/neon-bindings/neon#platform-support).
+Installing server requires a [supported version of Node and Rust](https://github.com/neon-bindings/neon#platform-support). The NU8-compatible Zcash crates (`zcash_primitives 0.32`, `zcash_protocol 0.12`) need Rust 1.91 or newer (`rustup update stable`).
 
 You can install the project with npm. In the project directory, run:
 

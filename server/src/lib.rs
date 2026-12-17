@@ -20,7 +20,11 @@ use zcash_protocol::consensus::{BlockHeight, BranchId, MainNetwork};
 
 /// Height used to pick a consensus branch when the caller doesn't know one
 /// (mempool transactions are reported with height 0 by lightwalletd).
-const FALLBACK_HEIGHT: u32 = 2_726_400;
+///
+/// This is the NU8 mainnet activation height. Only pre-v5 transactions use
+/// the caller-supplied branch; v5+ transactions (including ZIP 248 v7) carry
+/// their consensus branch ID on the wire.
+const FALLBACK_HEIGHT: u32 = 3_685_000;
 
 /// Summary of a decoded transaction. `None` means the bundle is absent.
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -97,8 +101,10 @@ pub fn summarize(bytes: &[u8], height: u32) -> Result<TransactionData, String> {
 
         Ok(TransactionData {
             txid: tx.txid().to_string(),
-            n_transparent_vin: t.map(|b| b.vin.len()),
-            n_transparent_vout: t.map(|b| b.vout.len()),
+            // Since NU8, v7 transactions may also carry post-quantum transparent
+            // inputs/outputs; count them together with the legacy ones.
+            n_transparent_vin: t.map(|b| b.input_count()),
+            n_transparent_vout: t.map(|b| b.output_count()),
             n_sapling_spend: s.map(|b| b.shielded_spends().len()),
             n_sapling_output: s.map(|b| b.shielded_outputs().len()),
             n_orchard_action: o.map(|b| b.actions().len()),
@@ -225,6 +231,59 @@ mod tests {
         assert!(summarize(&[], 0).is_err());
         assert!(summarize(&[0xff; 7], 0).is_err());
         assert!(summarize(&[0x05, 0x00, 0x00, 0x80, 0xff, 0xff], 3_000_000).is_err());
+    }
+
+    /// NU8 activated ZIP 248 (v7) transactions. Build the empty v7 transaction
+    /// from the ZIP 248 test vectors, serialize it, and make sure the decoder
+    /// reads it back (with and without a height hint).
+    #[test]
+    fn nu8_v7_transaction_decodes() {
+        use zcash_primitives::transaction::TransactionData;
+        use zcash_protocol::value::{ZatBalance, Zatoshis};
+
+        let tx = TransactionData::from_parts_v7(
+            BranchId::Nu8,
+            0,
+            100u32.into(),
+            ZatBalance::zero(),
+            |_| None,
+            Zatoshis::ZERO,
+            Zatoshis::ZERO,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+        .freeze()
+        .unwrap();
+        let mut raw = Vec::new();
+        tx.write(&mut raw).unwrap();
+
+        // ZIP 248 "empty.txid" vector (raw byte order) → display (reversed) order.
+        let mut vector =
+            hex::decode("ca28f981cd14137a251a52400739fe4c662dbdf0852250247d6b456a80e88e2d")
+                .unwrap();
+        vector.reverse();
+        let expected_txid = hex::encode(vector);
+
+        for height in [0, 3_685_000, 3_700_000] {
+            let d = summarize(&raw, height).expect("v7 transaction must decode");
+            assert_eq!(d.txid, tx.txid().to_string());
+            assert_eq!(d.txid, expected_txid);
+            assert_eq!(d.n_transparent_vin, None);
+            assert_eq!(d.n_orchard_action, None);
+            assert_eq!(d.n_ironwood_action, None);
+            assert_eq!(d.n_expiry_height, Some(100));
+        }
+    }
+
+    #[test]
+    fn nu8_is_the_fallback_branch() {
+        assert_eq!(
+            BranchId::for_height(&MainNetwork, BlockHeight::from_u32(effective_height(0))),
+            BranchId::Nu8
+        );
     }
 
     #[test]
